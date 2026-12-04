@@ -46,7 +46,7 @@ def draw_tab(
     else:
         name = os.path.basename(wd.rstrip('/')) or wd or '/'
 
-    screen.draw(f' {name} ')
+    screen.draw(f' {index}. {name} ')
 
     screen.cursor.bg = as_rgb(0x000000)
     screen.cursor.fg = as_rgb(0x000000)
