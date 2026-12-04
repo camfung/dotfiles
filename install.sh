@@ -16,6 +16,57 @@ fi
 ln -sf "$DOTFILES_DIR/zshrc" ~/.zshrc
 echo "Linked ~/.zshrc -> $DOTFILES_DIR/zshrc"
 
+# Install zsh + oh-my-zsh before cloning OMZ custom plugins below.
+# zsh: macOS ships it; Linux needs it via the package manager.
+if ! command -v zsh &>/dev/null; then
+  echo "Installing zsh..."
+  if command -v apt-get &>/dev/null; then
+    sudo apt-get update -qq && sudo apt-get install -y zsh
+  elif command -v brew &>/dev/null; then
+    brew install zsh
+  elif command -v pacman &>/dev/null; then
+    sudo pacman -S --noconfirm zsh
+  elif command -v dnf &>/dev/null; then
+    sudo dnf install -y zsh
+  else
+    echo "No supported package manager found for zsh" >&2
+    exit 1
+  fi
+  echo "zsh installed: $(zsh --version)"
+else
+  echo "zsh already installed: $(zsh --version)"
+fi
+
+# oh-my-zsh: install by cloning the repo and merging it into ~/.oh-my-zsh.
+# Guard on oh-my-zsh.sh (the real marker), not the directory — the zsh-vi-mode
+# clone below also creates ~/.oh-my-zsh/custom/plugins/, so a dir check would
+# wrongly skip. Cloning into a temp dir then merging makes this order-independent
+# (the official curl installer refuses to run into a non-empty directory).
+if [ ! -f "$HOME/.oh-my-zsh/oh-my-zsh.sh" ]; then
+  echo "Installing oh-my-zsh..."
+  omz_tmp="$(mktemp -d)"
+  git clone --depth=1 https://github.com/ohmyzsh/ohmyzsh.git "$omz_tmp/ohmyzsh"
+  mkdir -p "$HOME/.oh-my-zsh"
+  cp -R "$omz_tmp/ohmyzsh/." "$HOME/.oh-my-zsh/"   # merge: keeps any pre-cloned custom/ plugins
+  rm -rf "$omz_tmp"
+  echo "Installed oh-my-zsh -> $HOME/.oh-my-zsh"
+else
+  echo "oh-my-zsh already installed, skipping"
+fi
+
+# Make zsh the default login shell (best-effort; chsh may prompt or need the
+# shell registered in /etc/shells). Non-fatal so the install still completes.
+ZSH_PATH="$(command -v zsh)"
+if [ -n "$ZSH_PATH" ] && [ "$SHELL" != "$ZSH_PATH" ]; then
+  grep -qxF "$ZSH_PATH" /etc/shells 2>/dev/null \
+    || (echo "$ZSH_PATH" | sudo tee -a /etc/shells >/dev/null 2>&1) || true
+  if chsh -s "$ZSH_PATH" 2>/dev/null; then
+    echo "Default shell changed to $ZSH_PATH (takes effect on next login)"
+  else
+    echo "Could not change default shell automatically — run: chsh -s $ZSH_PATH"
+  fi
+fi
+
 # Make scripts executable
 chmod +x "$DOTFILES_DIR/scripts/"*
 
@@ -29,6 +80,27 @@ echo "Linked obsidian-symlink.sh -> ~/.claude/hooks/"
 # Claude Code statusline (referenced by ~/.claude/settings.json statusLine.command)
 ln -sf "$DOTFILES_DIR/scripts/statusline.sh" ~/.claude/statusline.sh
 echo "Linked statusline.sh -> ~/.claude/"
+
+# Enable the statusline in Claude Code settings (merge; never clobber other keys,
+# and leave an existing statusLine untouched).
+CLAUDE_SETTINGS=~/.claude/settings.json
+if command -v jq &>/dev/null; then
+  [ -f "$CLAUDE_SETTINGS" ] || echo '{}' > "$CLAUDE_SETTINGS"
+  if jq -e 'has("statusLine")' "$CLAUDE_SETTINGS" &>/dev/null; then
+    echo "statusLine already set in $CLAUDE_SETTINGS, skipping"
+  else
+    tmp="$(mktemp)"
+    if jq '.statusLine = {"type":"command","command":"~/.claude/statusline.sh"}' "$CLAUDE_SETTINGS" > "$tmp"; then
+      mv "$tmp" "$CLAUDE_SETTINGS"
+      echo "Enabled statusLine in $CLAUDE_SETTINGS"
+    else
+      rm -f "$tmp"
+      echo "Could not update $CLAUDE_SETTINGS — add statusLine manually"
+    fi
+  fi
+else
+  echo "jq not found — add statusLine to $CLAUDE_SETTINGS manually"
+fi
 
 # Obsidian vault is user data — only link if the vault is already present.
 if [ -d ~/Documents/obsidian-vault ]; then
@@ -91,6 +163,12 @@ if [ -n "$ZEN_PROFILE_DIR" ] && [ -d "$ZEN_PROFILE_DIR" ]; then
 else
   echo "Skipped Zen userChrome/userContent.css (no profile found; set ZEN_PROFILE_DIR=/path/to/profile)"
 fi
+
+# Starship reads from ~/.config/starship.toml; the binary is installed via
+# dependencies/install-starship.sh. zshrc only inits starship if it's on PATH.
+mkdir -p ~/.config
+ln -sf "$DOTFILES_DIR/config/starship.toml" ~/.config/starship.toml
+echo "Linked starship config -> ~/.config/starship.toml"
 
 # Install kitty terminfo to ~/.terminfo so TERM=xterm-kitty resolves
 # (ncurses auto-discovers ~/.terminfo; no sudo needed)
@@ -263,7 +341,7 @@ else
 fi
 
 echo ""
-echo "Installing core dependencies (fd, rg, claude)..."
+echo "Installing core dependencies (fd, rg, claude, gh, nvim, nvm, tailscale)..."
 bash "$DOTFILES_DIR/dependencies/install-all.sh"
 
 echo ""
