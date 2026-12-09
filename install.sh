@@ -49,6 +49,22 @@ ln -sf "$DOTFILES_DIR/config/kitty/kitty.conf" ~/.config/kitty/kitty.conf
 ln -sf "$DOTFILES_DIR/config/kitty/tab_bar.py" ~/.config/kitty/tab_bar.py
 echo "Linked kitty config -> ~/.config/kitty/"
 
+# Neovim config lives in its own repo (public) — clone it to ~/.config/nvim.
+# Never clobbers: an existing checkout is fast-forwarded, anything else is left alone.
+NVIM_CONFIG_DIR="$HOME/.config/nvim"
+if [ -d "$NVIM_CONFIG_DIR/.git" ]; then
+  git -C "$NVIM_CONFIG_DIR" pull --ff-only --quiet \
+    && echo "Updated nvim config ($NVIM_CONFIG_DIR)" \
+    || echo "nvim config not fast-forwarded (local changes or diverged?) — leaving as is"
+elif [ -e "$NVIM_CONFIG_DIR" ]; then
+  echo "Skipped nvim config ($NVIM_CONFIG_DIR exists and isn't a git checkout)"
+else
+  mkdir -p ~/.config
+  git clone --quiet https://github.com/camfung/config.nvim "$NVIM_CONFIG_DIR" \
+    && echo "Cloned camfung/config.nvim -> $NVIM_CONFIG_DIR (plugins install on first nvim launch)" \
+    || echo "nvim config clone failed — continuing"
+fi
+
 # Zen browser autoconfig (Alt+9 = tab 9, Alt+Shift+0..9 = tabs 10-19).
 # Autoconfig is read from the install dir, not the profile. Override with ZEN_DIR=/path.
 # Install Zen first so a fresh machine has a dir to link into.
@@ -263,7 +279,7 @@ else
 fi
 
 echo ""
-echo "Installing core dependencies (fd, rg, claude)..."
+echo "Installing core dependencies (fd, rg, claude, nvim, zed, zen)..."
 bash "$DOTFILES_DIR/dependencies/install-all.sh"
 
 echo ""

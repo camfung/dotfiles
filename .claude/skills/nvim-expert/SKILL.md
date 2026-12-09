@@ -33,21 +33,17 @@ export PATH="$HOME/.local/share/nvim/mason/bin:$PATH"
 
 ## Nvim Binary Location
 
-Installed manually to `/opt/nvim-linux-x86_64/` (not via package manager). PATH set in `env.zsh`:
+Installed by `dependencies/install-nvim.sh` (run from `install.sh` via `install-all.sh`) from the official release tarball to `/opt/nvim-linux-x86_64/` (not via package manager), and also symlinked to `~/.local/bin/nvim`. The script also installs `gcc`, `make` and `unzip` if missing, since the config needs them (treesitter, telescope-fzf-native, Mason). PATH set in `env.zsh`:
 
 ```zsh
 export PATH="$PATH:/opt/nvim-linux-x86_64/bin"
 ```
 
-If `nvim` not found, verify `/opt/nvim-linux-x86_64/bin/nvim` exists. Download from [github.com/neovim/neovim/releases](https://github.com/neovim/neovim/releases) if missing.
+If `nvim` not found, verify `/opt/nvim-linux-x86_64/bin/nvim` exists; re-run `dependencies/install-nvim.sh` if missing.
 
 ## Nvim Config Location
 
-Nvim config lives at `~/.config/nvim/` — this is **not tracked in this dotfiles repo**. The dotfiles repo only manages the shell integration (PATH, EDITOR, alias).
-
-If you need to track nvim config, follow the existing pattern:
-1. Add `config/nvim/` to dotfiles
-2. Add symlink to `install.sh`: `ln -sf "$DOTFILES_DIR/config/nvim" ~/.config/nvim`
+Nvim config lives at `~/.config/nvim/` — it is its own repo, [camfung/config.nvim](https://github.com/camfung/config.nvim) (public, kickstart-based), **not tracked in this dotfiles repo**. `install.sh` clones it there if absent, fast-forwards it if it's already a git checkout, and leaves any other existing `~/.config/nvim` alone. Edit and commit config changes in that checkout, not here. Plugins install on first `nvim` launch (lazy.nvim).
 
 ## Mason PATH
 
@@ -85,7 +81,7 @@ ls /opt/nvim-linux-x86_64/bin/nvim
 
 - Nvim binary is at `/opt/nvim-linux-x86_64/bin` — not `/usr/bin/nvim`. System package manager `nvim` may be a different (older) version.
 - Mason bin path is prepended to PATH (`$HOME/.local/share/nvim/mason/bin:$PATH`) — Mason-installed tools take priority over system tools of the same name.
-- Nvim config (`~/.config/nvim/`) is not in this dotfiles repo. It lives independently.
+- Nvim config (`~/.config/nvim/`) is not in this dotfiles repo — it's the `camfung/config.nvim` checkout that `install.sh` clones.
 - `vim` fallback over SSH requires `vim` to be installed on remote machines separately.
 
 ## References
