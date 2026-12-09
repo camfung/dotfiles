@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Open LAN Port Index as an app-mode window. Ensures the service is up first.
+URL="${LANINDEX_URL:-http://localhost:8888}"
+
+systemctl --user start lanindex.service 2>/dev/null || true
+
+for b in google-chrome google-chrome-stable chromium chromium-browser brave-browser microsoft-edge; do
+  if command -v "$b" >/dev/null 2>&1; then
+    exec "$b" --app="$URL" --class=lanindex
+  fi
+done
+
+if command -v firefox >/dev/null 2>&1; then
+  exec firefox --new-window "$URL"
+fi
+
+exec xdg-open "$URL"

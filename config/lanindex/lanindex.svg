@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <rect x="8" y="8" width="240" height="240" rx="48" fill="#181a23" stroke="#262838" stroke-width="4"/>
+  <circle cx="128" cy="128" r="78" fill="none" stroke="#2c2f40" stroke-width="6"/>
+  <circle cx="128" cy="128" r="78" fill="none" stroke="#5b8def" stroke-width="6"
+          stroke-dasharray="18 26" stroke-linecap="round"/>
+  <!-- compass needle -->
+  <polygon points="128,58 150,128 128,118 106,128" fill="#5b8def"/>
+  <polygon points="128,198 150,128 128,138 106,128" fill="#8a8fa3"/>
+  <circle cx="128" cy="128" r="9" fill="#eaeaf2"/>
+</svg>

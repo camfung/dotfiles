@@ -1,0 +1,12 @@
+[Unit]
+Description=LAN Port Index service-discovery start page
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/lanindex --port 8888
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
