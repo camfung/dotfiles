@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=LAN Port Index
+Comment=Service-discovery start page for this host
+Exec=lanindex-open
+Icon=lanindex
+Terminal=false
+Categories=Network;
+Keywords=ports;services;tailscale;dashboard;
+StartupWMClass=lanindex

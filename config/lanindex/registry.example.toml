@@ -1,0 +1,30 @@
+# LAN Port Index registry — for services that can't self-describe.
+#
+# Copy to ~/.config/lanindex/registry.toml (or set $LANINDEX_REGISTRY).
+# Each [[service]] annotates a port. Anything that already serves
+# /.well-known/lanindex.json is picked up automatically and does NOT need an
+# entry here — but a registry entry overrides the spec if both exist.
+
+[[service]]
+port = 5432
+name = "Postgres"
+description = "Primary database"
+category = "data"
+icon = "🐘"
+http = false              # not a web link — shown but not clickable
+
+[[service]]
+port = 9000
+name = "MinIO"
+description = "Object storage console"
+category = "data"
+icon = "🪣"
+href = "/"
+tags = ["s3"]
+
+[[service]]
+port = 8200
+name = "File drop"
+description = "python -m http.server share"
+category = "files"
+icon = "📂"
