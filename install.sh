@@ -102,6 +102,28 @@ else
   echo "jq not found — add statusLine to $CLAUDE_SETTINGS manually"
 fi
 
+# Enable vim keybindings in the Claude Code prompt (same as /vim). editorMode is
+# a global-config key, so it lives in ~/.claude.json, not settings.json. Merge
+# only; never clobber other keys, and leave an existing editorMode untouched.
+CLAUDE_GLOBAL=~/.claude.json
+if command -v jq &>/dev/null; then
+  [ -f "$CLAUDE_GLOBAL" ] || echo '{}' > "$CLAUDE_GLOBAL"
+  if jq -e 'has("editorMode")' "$CLAUDE_GLOBAL" &>/dev/null; then
+    echo "editorMode already set in $CLAUDE_GLOBAL, skipping"
+  else
+    tmp="$(mktemp)"
+    if jq '.editorMode = "vim"' "$CLAUDE_GLOBAL" > "$tmp"; then
+      mv "$tmp" "$CLAUDE_GLOBAL"
+      echo "Enabled vim editorMode in $CLAUDE_GLOBAL"
+    else
+      rm -f "$tmp"
+      echo "Could not update $CLAUDE_GLOBAL — run /vim in Claude Code manually"
+    fi
+  fi
+else
+  echo "jq not found — run /vim in Claude Code manually to enable vim mode"
+fi
+
 # Obsidian vault is user data — only link if the vault is already present.
 if [ -d ~/Documents/obsidian-vault ]; then
   ln -sf "$DOTFILES_DIR/scripts/startDay.sh" ~/Documents/obsidian-vault/startDay.sh
