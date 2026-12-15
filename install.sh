@@ -138,6 +138,9 @@ echo "Linked rs-cli -> ~/.local/bin/"
 ln -sf "$DOTFILES_DIR/scripts/oracle-cli" ~/.local/bin/oracle-cli
 echo "Linked oracle-cli -> ~/.local/bin/"
 
+ln -sf "$DOTFILES_DIR/scripts/sf" ~/.local/bin/sf
+echo "Linked sf (Seafile CLI) -> ~/.local/bin/"
+
 mkdir -p ~/.config/kitty
 ln -sf "$DOTFILES_DIR/config/kitty/kitty.conf" ~/.config/kitty/kitty.conf
 ln -sf "$DOTFILES_DIR/config/kitty/tab_bar.py" ~/.config/kitty/tab_bar.py

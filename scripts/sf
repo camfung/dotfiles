@@ -1,0 +1,414 @@
+#!/usr/bin/env python3
+"""sf - tiny Seafile CLI (stdlib only). Quiet by default so it costs few tokens."""
+import fnmatch, getpass, http.client, json, os, sys, uuid
+import urllib.parse as up
+
+CFG_DIR = os.path.expanduser("~/.config/sf")
+CFG = os.path.join(CFG_DIR, "config.json")
+DEFAULT_SERVER = "https://drive.camfung.dev"
+SKIP = {".DS_Store", "__pycache__", ".git", "Thumbs.db"}
+
+HELP = """sf - Seafile CLI for drive.camfung.dev (stdlib only; config ~/.config/sf/config.json)
+  sf login [--server URL] [--token T|-]  store API token (asks user/pass/2FA, or pass a token), pick default library
+  sf libs                                list libraries (id-prefix, name)
+  sf ls [-r] [-l LIB] [REMOTE_DIR]       list a remote dir; -r recursive; prints "size path" (size in bytes)
+  sf up [-l LIB] [-t REMOTE_DIR] [-f] [-v] [-x PAT]... PATH...
+                                         upload files/dirs into REMOTE_DIR (default /). A dir keeps its name under
+                                         REMOTE_DIR; "dir/" uploads its contents only. Missing remote folders are
+                                         created. Same-name files are replaced; unchanged ones are skipped (-f forces).
+                                         Skips .DS_Store/.git/__pycache__; -x adds fnmatch patterns.
+-l LIB = library name or id prefix (default: chosen at login). Output is one summary line; errors go to stderr, exit 1.
+Example: sf up ./penny-1c ./Gear.stl -t /3dprinter/coin-pushout-us
+"""
+
+
+def die(msg, code=1):
+    print("sf: " + msg, file=sys.stderr)
+    sys.exit(code)
+
+
+def hs(n):
+    n = float(n)
+    for u in ("B", "KB", "MB", "GB"):
+        if n < 1024:
+            return "%d B" % n if u == "B" else "%.1f %s" % (n, u)
+        n /= 1024
+    return "%.1f TB" % n
+
+
+# ---------------------------------------------------------------- config
+def load_cfg():
+    try:
+        with open(CFG) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {}
+
+
+def save_cfg(c):
+    os.makedirs(CFG_DIR, exist_ok=True)
+    os.chmod(CFG_DIR, 0o700)
+    tmp = CFG + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(c, f, indent=1)
+    os.replace(tmp, CFG)
+
+
+# ---------------------------------------------------------------- http
+class ApiError(Exception):
+    def __init__(self, status, body):
+        self.status = status
+        self.body = body.decode("utf-8", "replace")[:200].strip() if isinstance(body, bytes) else str(body)
+        Exception.__init__(self, "HTTP %s: %s" % (status, self.body))
+
+
+class Api:
+    def __init__(self, server, token=None):
+        self.server = server.rstrip("/")
+        u = up.urlsplit(self.server)
+        self.https = u.scheme == "https"
+        self.host = u.netloc
+        self.token = token
+        self.c = None
+
+    def req(self, method, path, body=None, headers=None):
+        """body: None | bytes | callable returning an iterable (re-callable for the retry)."""
+        h = {"Accept": "application/json"}
+        if self.token:
+            h["Authorization"] = "Token " + self.token
+        h.update(headers or {})
+        for attempt in (0, 1):
+            try:
+                if self.c is None:
+                    cls = http.client.HTTPSConnection if self.https else http.client.HTTPConnection
+                    self.c = cls(self.host, timeout=120)
+                self.c.request(method, path, body=body() if callable(body) else body, headers=h)
+                r = self.c.getresponse()
+                data = r.read()
+                return r.status, r, data
+            except (http.client.HTTPException, OSError):
+                # stale keep-alive connection: reconnect and retry once
+                try:
+                    self.c.close()
+                except Exception:
+                    pass
+                self.c = None
+                if attempt:
+                    raise
+
+    def json(self, method, path, body=None, headers=None, ok=(200,)):
+        s, _, d = self.req(method, path, body, headers)
+        if s not in ok:
+            raise ApiError(s, d)
+        return json.loads(d) if d else None
+
+
+def need_login(cfg):
+    if not cfg.get("token"):
+        die("not logged in: run `sf login`")
+    return Api(cfg.get("server", DEFAULT_SERVER), cfg["token"])
+
+
+def guarded(fn):
+    def w(*a):
+        try:
+            return fn(*a)
+        except ApiError as e:
+            hint = " (token rejected: run `sf login`)" if e.status == 401 else ""
+            die(str(e) + hint)
+        except (OSError, http.client.HTTPException) as e:
+            die("network/file error: %s" % e)
+    return w
+
+
+def get_lib(api, cfg, name):
+    if not name:
+        if not cfg.get("repo_id"):
+            die("no default library: run `sf libs`, then `sf login` or use -l LIB")
+        return cfg["repo_id"], cfg.get("repo_name", "")
+    repos = api.json("GET", "/api2/repos/")
+    m = [r for r in repos if r["name"].lower() == name.lower()] or [r for r in repos if r["id"].startswith(name)]
+    if len(m) != 1:
+        die("library %r matched %d: %s" % (name, len(m), ", ".join("%s %s" % (r["id"][:8], r["name"]) for r in m) or "none"))
+    return m[0]["id"], m[0]["name"]
+
+
+def norm(p):
+    p = "/" + "/".join(x for x in (p or "").split("/") if x)
+    return p
+
+
+def list_dir(api, rid, path, recursive=False):
+    q = "/api2/repos/%s/dir/?p=%s%s" % (rid, up.quote(path), "&recursive=1" if recursive else "")
+    s, _, d = api.req("GET", q)
+    if s == 404:
+        return None
+    if s != 200:
+        raise ApiError(s, d)
+    return json.loads(d)
+
+
+def web_url(api, rid, rname, path):
+    p = path.strip("/")
+    return "%s/library/%s/%s/%s" % (api.server, rid, up.quote(rname), (up.quote(p) + "/") if p else "")
+
+
+def parse(argv, flags, multi=()):
+    """tiny arg parser: flags = {'-l': True(takes value) | False}. returns (opts, positionals)."""
+    o, pos, i = {}, [], 0
+    while i < len(argv):
+        a = argv[i]
+        if a in ("-h", "--help"):
+            print(HELP, end="")
+            sys.exit(0)
+        if a in flags:
+            if flags[a]:
+                i += 1
+                if i >= len(argv):
+                    die("%s needs a value" % a)
+                v = argv[i]
+                if a in multi:
+                    o.setdefault(a, []).append(v)
+                else:
+                    o[a] = v
+            else:
+                o[a] = True
+        elif a.startswith("-") and len(a) > 1:
+            die("unknown option %s (sf -h)" % a)
+        else:
+            pos.append(a)
+        i += 1
+    return o, pos
+
+
+def ask(prompt):
+    try:
+        return input(prompt).strip()
+    except EOFError:
+        die("no terminal for prompts: run `sf login` in a terminal, or use --token")
+
+
+# ---------------------------------------------------------------- commands
+@guarded
+def cmd_login(argv):
+    o, _ = parse(argv, {"--server": True, "--token": True})
+    cfg = load_cfg()
+    server = o.get("--server") or cfg.get("server") or DEFAULT_SERVER
+    if "://" not in server:
+        server = "https://" + server
+    api = Api(server)
+    tok = o.get("--token")
+    if tok == "-":
+        tok = sys.stdin.readline().strip()
+    if not tok:
+        user = ask("user (email): ")
+        try:
+            pw = getpass.getpass("password: ")
+        except (EOFError, KeyboardInterrupt):
+            die("no terminal for password: run `sf login` in a terminal, or use --token")
+        form = up.urlencode({"username": user, "password": pw}).encode()
+        hdr = {"Content-Type": "application/x-www-form-urlencoded"}
+        s, r, d = api.req("POST", "/api2/auth-token/", form, hdr)
+        if s == 400 and (r.getheader("X-Seafile-OTP") or "").lower() == "required":
+            hdr["X-SEAFILE-OTP"] = ask("2FA code: ")
+            s, r, d = api.req("POST", "/api2/auth-token/", form, hdr)
+        if s != 200:
+            die("login failed (HTTP %d): %s" % (s, d.decode("utf-8", "replace")[:150]))
+        tok = json.loads(d)["token"]
+    api.token = tok
+    repos = api.json("GET", "/api2/repos/")  # also proves the token works
+    ok = [r for r in repos if not r.get("encrypted")]
+    own = [r for r in ok if r.get("type") == "repo"] or ok
+    new = {"server": server, "token": tok}
+    if len(own) == 1:
+        pick = own[0]
+    elif own:
+        for n, r in enumerate(own, 1):
+            print("%2d  %s  %s" % (n, r["id"][:8], r["name"]))
+        c = ask("default library [1]: ") or "1"
+        if not c.isdigit() or not 1 <= int(c) <= len(own):
+            die("bad choice")
+        pick = own[int(c) - 1]
+    else:
+        pick = None
+    if pick:
+        new.update(repo_id=pick["id"], repo_name=pick["name"])
+    save_cfg(new)
+    print("ok %s default library: %s" % (server, pick["name"] if pick else "none (create one in the web UI)"))
+
+
+@guarded
+def cmd_libs(argv):
+    parse(argv, {})
+    api = need_login(load_cfg())
+    cfg = load_cfg()
+    for r in api.json("GET", "/api2/repos/"):
+        star = "*" if r["id"] == cfg.get("repo_id") else " "
+        print("%s %s  %s%s" % (star, r["id"][:8], r["name"], "  [encrypted]" if r.get("encrypted") else ""))
+
+
+@guarded
+def cmd_ls(argv):
+    o, pos = parse(argv, {"-r": False, "-l": True})
+    cfg = load_cfg()
+    api = need_login(cfg)
+    rid, _ = get_lib(api, cfg, o.get("-l"))
+    path = norm(pos[0] if pos else "/")
+    items = list_dir(api, rid, path, bool(o.get("-r")))
+    if items is None:
+        die("no such remote dir: " + path)
+    rows = []
+    for it in items:
+        base = it.get("parent_dir", path)
+        full = norm(base + "/" + it["name"])
+        isdir = it.get("type") == "dir"
+        rows.append((full, "%10s  %s" % ("-" if isdir else it.get("size", 0), full + ("/" if isdir else ""))))
+    for _, line in sorted(rows):
+        print(line)
+
+
+def multipart(fields, fpath, fname):
+    b = uuid.uuid4().hex
+    pre = "".join('--%s\r\nContent-Disposition: form-data; name="%s"\r\n\r\n%s\r\n' % (b, k, v) for k, v in fields.items())
+    head = (pre + '--%s\r\nContent-Disposition: form-data; name="file"; filename="%s"\r\n'
+            "Content-Type: application/octet-stream\r\n\r\n" % (b, fname.replace('"', "%22"))).encode()
+    tail = ("\r\n--%s--\r\n" % b).encode()
+    size = os.path.getsize(fpath)
+
+    def gen():
+        yield head
+        with open(fpath, "rb") as f:
+            while True:
+                chunk = f.read(1 << 20)
+                if not chunk:
+                    break
+                yield chunk
+        yield tail
+    return b, len(head) + size + len(tail), gen
+
+
+@guarded
+def cmd_up(argv):
+    o, paths = parse(argv, {"-l": True, "-t": True, "-f": False, "-v": False, "-x": True}, multi=("-x",))
+    if not paths:
+        die("usage: sf up [-l LIB] [-t REMOTE_DIR] [-f] [-v] [-x PAT]... PATH...  (sf -h)")
+    cfg = load_cfg()
+    api = need_login(cfg)
+    rid, rname = get_lib(api, cfg, o.get("-l"))
+    target = norm(o.get("-t", "/"))
+    pats = o.get("-x", [])
+
+    def skipped(name, rel):
+        return name in SKIP or any(fnmatch.fnmatch(name, p) or fnmatch.fnmatch(rel, p) for p in pats)
+
+    items = []  # (local, remote_dir, name, size, mtime)
+
+    def add(lp, rdir, name):
+        st = os.stat(lp)
+        items.append((lp, rdir, name, st.st_size, st.st_mtime))
+
+    for p in paths:
+        lp = os.path.abspath(p)
+        if os.path.isfile(lp):
+            if os.path.basename(lp) not in SKIP:
+                add(lp, target, os.path.basename(lp))
+        elif os.path.isdir(lp):
+            base = target if p.endswith("/") else norm(target + "/" + os.path.basename(lp))
+            for root, dirs, files in os.walk(lp):
+                rel = os.path.relpath(root, lp)
+                rel = "" if rel == "." else rel
+                dirs[:] = sorted(d for d in dirs if not skipped(d, os.path.join(rel, d)))
+                for fn in sorted(files):
+                    f = os.path.join(root, fn)
+                    if skipped(fn, os.path.join(rel, fn)) or not os.path.isfile(f):
+                        continue
+                    add(f, norm(base + "/" + rel), fn)
+        else:
+            die("no such path: " + p)
+    if not items:
+        die("nothing to upload")
+
+    # skip files already on the server with the same size and a newer-or-equal mtime
+    remote, skipped_n = {}, 0
+    if not o.get("-f"):
+        for d in sorted({i[1] for i in items}):
+            listing = list_dir(api, rid, d)
+            remote[d] = {e["name"]: e for e in (listing or []) if e.get("type") == "file"}
+    todo = []
+    for it in items:
+        e = remote.get(it[1], {}).get(it[2])
+        if e and e.get("size") == it[3] and e.get("mtime", 0) >= int(it[4]):
+            skipped_n += 1
+            if o.get("-v"):
+                print("= %s/%s (unchanged)" % (it[1].rstrip("/"), it[2]))
+        else:
+            todo.append(it)
+
+    link = None
+    done = size = 0
+    fails = []
+    for lp, rdir, name, fsize, _ in todo:
+        rel = rdir.strip("/")
+        fields = {"parent_dir": "/", "replace": "1"}
+        if rel:
+            fields["relative_path"] = rel
+        for attempt in (0, 1):
+            try:
+                if link is None:
+                    # Seafile may hand back an internal host/scheme (proxy setups); always talk to our own host.
+                    link = up.urlsplit(api.json("GET", "/api2/repos/%s/upload-link/?p=/" % rid)).path
+                b, length, gen = multipart(fields, lp, name)
+                s, _, d = api.req("POST", link + "?ret-json=1", gen,
+                                  {"Content-Type": "multipart/form-data; boundary=" + b, "Content-Length": str(length)})
+            except (OSError, http.client.HTTPException) as e:
+                fails.append("%s: %s" % (lp, e))
+                break
+            if s in (401, 403, 440) and attempt == 0:
+                link = None  # upload token expired: fetch a fresh one once
+                continue
+            if s != 200:
+                fails.append("%s: HTTP %s %s" % (lp, s, d.decode("utf-8", "replace")[:120].strip()))
+                break
+            try:
+                got = json.loads(d)[0].get("size")
+            except Exception:
+                got = None
+            if got is not None and got != fsize:  # server must report the byte count we sent
+                fails.append("%s: server stored %s bytes, local is %s" % (lp, got, fsize))
+                break
+            done += 1
+            size += fsize
+            if o.get("-v"):
+                print("+ %s/%s %d" % (rdir.rstrip("/"), name, fsize))
+            break
+
+    for f in fails:
+        print("FAIL " + f, file=sys.stderr)
+    msg = "up %d file%s (%s)" % (done, "" if done == 1 else "s", hs(size))
+    if skipped_n:
+        msg += ", %d unchanged" % skipped_n
+    if fails:
+        msg += ", %d FAILED" % len(fails)
+    print("%s -> %s" % (msg, web_url(api, rid, rname, target)))
+    sys.exit(1 if fails else 0)
+
+
+COMMANDS = {"login": cmd_login, "libs": cmd_libs, "ls": cmd_ls, "up": cmd_up}
+
+
+def main():
+    a = sys.argv[1:]
+    if not a or a[0] in ("-h", "--help", "help"):
+        print(HELP, end="")
+        return
+    if a[0] not in COMMANDS:
+        die("unknown command %r (sf -h)" % a[0])
+    COMMANDS[a[0]](a[1:])
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        die("interrupted", 130)
