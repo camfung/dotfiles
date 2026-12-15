@@ -141,6 +141,17 @@ echo "Linked oracle-cli -> ~/.local/bin/"
 ln -sf "$DOTFILES_DIR/scripts/sf" ~/.local/bin/sf
 echo "Linked sf (Seafile CLI) -> ~/.local/bin/"
 
+# User-level Claude Code skill for `sf`, so any session (any directory) knows how to upload.
+# .claude/skills/ in this repo is otherwise project-scoped; this one is linked globally.
+# A real (non-symlink) directory already there is moved aside, like the zshrc backup above.
+SF_SKILL=~/.claude/skills/seafile-upload
+mkdir -p ~/.claude/skills
+if [ -d "$SF_SKILL" ] && [ ! -L "$SF_SKILL" ]; then
+  mv "$SF_SKILL" "$SF_SKILL.bak.$(date +%s)"
+fi
+ln -sfn "$DOTFILES_DIR/.claude/skills/seafile-upload" "$SF_SKILL"
+echo "Linked seafile-upload skill -> ~/.claude/skills/"
+
 mkdir -p ~/.config/kitty
 ln -sf "$DOTFILES_DIR/config/kitty/kitty.conf" ~/.config/kitty/kitty.conf
 ln -sf "$DOTFILES_DIR/config/kitty/tab_bar.py" ~/.config/kitty/tab_bar.py
